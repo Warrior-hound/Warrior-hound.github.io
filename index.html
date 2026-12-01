@@ -418,7 +418,6 @@ details.why p{margin-top:6px;font-size:13.5px;line-height:1.5;padding-left:var(-
         <p>I taught myself programming, which is partly why I chose Mechanical Engineering for my bachelor’s. I figured software was something I could keep learning on my own while gaining the hands on understanding of how real machines are designed and built. So now I know how to build some machines and put some code in them until they somehow work. I’m still working my way through electronics, but fortunately I have friends.</p>
         <p class="beat">Wait... mechanical + software + electronics. That’s robotics, isn’t it?</p>
         <p>I’m currently pursuing M.S.E Robotics at Johns Hopkins University, with experience across ROS2, autonomous mobile robots, robotic sorters, mechanical design, backend systems, automation tools, and real-world robotics deployment.</p>
-        <p class="seek">Currently looking for full-time opportunities in robotics, automation, AI/ML, or software engineering in the United States.</p>
       </div>
       <div class="side">
         <h3>EDUCATION</h3>
@@ -715,7 +714,7 @@ const SIM=(function(){
   new MutationObserver(paint).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-skin']});
 
   // ---- controller ----
-  const K={kphi:3.5,kdelta:2.5,beta:.4,lambda:2},NAV_V=.5,DOCK_V=.08,SPEED=4;
+  const K={kphi:3.5,kdelta:2.5,beta:.4,lambda:2},NAV_V=.5,DOCK_V=.08,SPEED=2;
   const P={x:0,y:0,th:0};
   function law(p,t,vmax){const dx=t.x-p.x,dy=t.y-p.y,r=Math.hypot(dx,dy);if(r<1e-4)return{v:0,w:0,r};
     const los=Math.atan2(dy,dx),phi=wrap(t.th-los),del=wrap(p.th-los);
@@ -744,17 +743,45 @@ const SIM=(function(){
     {k:'undock',msg:'Undocking'},
     {k:'done',msg:`Done. Tote delivered to <b>${drop.name}</b>.`}];}
   function begin(t){task=t;t.time=0;status=t.msg;
-    if(t.k==='nav'||t.k==='dock')showPath(predict(t.t,t.v));
+    if(t.k==='nav'){t.path=globalPath(t.t);t.ph='rot';t.k0=0;t.cv=0;t.cw=0;const pts=[];t.path.forEach(p=>pts.push(p.x,p.y));showPath(pts);}
+    if(t.k==='dock')showPath(predict(t.t,t.v));
     if(t.k==='undock'){t.from={...P};showPath([P.x,P.y,P.x-.65*Math.cos(P.th),P.y-.65*Math.sin(P.th)]);}
     if(t.k==='lift'){t.a=t.up?t.u.toteAt.clone():carry.position.clone();
       if(t.up){carry=newTote();carry.position.copy(t.a);}
       t.b=t.up?null:t.u.toteAt.clone().add(new THREE.Vector3(0,0,.15*t.u.stack));showPath(null);}
     if(t.k==='done'){showPath(null);runB.disabled=false;}}
   function next(){task=tasks.shift()||null;if(task)begin(task);}
+  // nav, the way Nav2 runs it: a smooth global path through the aisle (cubic Hermite, checked against the
+  // footprint), then the graceful controller chasing a motion target 0.45 m ahead on that path, with
+  // velocity and acceleration limits; it rotates in place first only when the path starts behind it.
+  function hermite(S,h0,G,h1,n){const L=Math.hypot(G.x-S.x,G.y-S.y),o=[];for(let i=0;i<=n;i++){const s=i/n,s2=s*s,s3=s2*s,a=2*s3-3*s2+1,b=s3-2*s2+s,c=-2*s3+3*s2,d=s3-s2;
+    o.push({x:a*S.x+b*L*Math.cos(h0)+c*G.x+d*L*Math.cos(h1),y:a*S.y+b*L*Math.sin(h0)+c*G.y+d*L*Math.sin(h1)});}return o;}
+  const hit=p=>Math.abs(p.x)>FX-.25||Math.abs(p.y)>FY-.25||obst.some(([a,b,c,d])=>p.x>a-.3&&p.x<b+.3&&p.y>c-.3&&p.y<d+.3);
+  function globalPath(G){let S={x:P.x,y:P.y};const out=[];
+    if(Math.abs(S.y)>.9){const A={x:S.x,y:Math.sign(S.y)*.78};for(let i=0;i<10;i++)out.push({x:S.x,y:S.y+(A.y-S.y)*i/10});S=A;}
+    const dy=G.y-S.y,h0=Math.abs(dy)>.4?Math.sign(dy)*Math.PI/2:Math.atan2(dy,G.x-S.x);
+    let seg=hermite(S,h0,G,G.th,60);
+    if(seg.some(hit)){const M={x:(S.x+G.x)/2,y:0},hm=Math.atan2(G.y-S.y,G.x-S.x);seg=hermite(S,h0,M,hm,30).concat(hermite(M,hm,G,G.th,30).slice(1));}
+    return out.concat(seg);}
+  const ACC=.6,WACC=2.5,WMAX=1.2;
+  function drive(t,v,w,dt){t.cv+=Math.max(-ACC*dt,Math.min(ACC*dt,v-t.cv));t.cw+=Math.max(-WACC*dt,Math.min(WACC*dt,w-t.cw));step(P,t.cv,t.cw,dt);}
+  function rotate(t,h,dt){const e=wrap(h-P.th);if(Math.abs(e)<.04&&Math.abs(t.cw)<.15)return true;
+    t.cv=Math.max(0,t.cv-ACC*dt);const wt=Math.max(-WMAX,Math.min(WMAX,2.5*e));t.cw+=Math.max(-WACC*dt,Math.min(WACC*dt,wt-t.cw));step(P,t.cv,t.cw,dt);return false;}
+  function navStep(t,dt){const path=t.path,G=t.t;let k=t.k0,best=1e9;
+    for(let i=t.k0;i<Math.min(path.length,t.k0+20);i++){const d=Math.hypot(path[i].x-P.x,path[i].y-P.y);if(d<best){best=d;k=i;}}t.k0=k;
+    const dG=Math.hypot(G.x-P.x,G.y-P.y);
+    if(t.ph==='rot'){const j=Math.min(path.length-1,k+6),h=Math.atan2(path[j].y-P.y,path[j].x-P.x);
+      if(Math.abs(wrap(h-P.th))<.5||rotate(t,h,dt))t.ph='go';return false;}
+    if(t.ph==='go'){if(dG<.03){t.ph='fin';return false;}
+      let j=k,acc=0;while(j<path.length-1&&acc<.45){acc+=Math.hypot(path[j+1].x-path[j].x,path[j+1].y-path[j].y);j++;}
+      const tg=j>=path.length-1?G:{x:path[j].x,y:path[j].y,th:Math.atan2(path[j].y-path[j-1].y,path[j].x-path[j-1].x)};
+      const c=law(P,tg,t.v);drive(t,c.v,c.w,dt);return false;}
+    if(rotate(t,G.th,dt)){Object.assign(P,{x:G.x,y:G.y,th:G.th});t.cv=0;t.cw=0;return true;}return false;}
   function tick(dt){
     if(mode==='teleop'){teleop(dt);return;}
     if(!task)return;const t=task,sd=dt*SPEED;
-    if(t.k==='nav'||t.k==='dock'){
+    if(t.k==='nav'){for(let s=0;s<sd;s+=.02){if(navStep(t,.02)){next();return;}}}
+    else if(t.k==='dock'){
       if(t.k==='dock'&&!tagSeen){} // tag lock shown when the camera sees it
       for(let s=0;s<sd;s+=.02){const c=law(P,t.t,t.v);if(c.r<.008){Object.assign(P,t.t);next();return;}step(P,c.v,c.w,.02);}}
     else if(t.k==='undock'){const d=Math.hypot(P.x-t.from.x,P.y-t.from.y);if(d>=.65){showPath(null);next();return;}step(P,-.15,0,Math.min(sd,.05));}
