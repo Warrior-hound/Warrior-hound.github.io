@@ -1,3 +1,6 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Krishil Patel</title>
@@ -303,6 +306,8 @@ details.why p{margin-top:6px;font-size:13.5px;line-height:1.5;padding-left:var(-
 </style>
 <script>try{document.documentElement.dataset.skin=localStorage.getItem("kp-skin")||"paper"}catch(e){document.documentElement.dataset.skin="paper"}</script>
 
+</head>
+<body>
 <div class="sheet">
   <div class="zones" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span></div>
   <div class="inner">
@@ -1042,3 +1047,5 @@ if(true)PROJ.forEach(p=>{p.media=p.media.filter(m=>m.t!=='slot');if(!p.media.len
   const mark=()=>bs.forEach(b=>b.setAttribute('aria-pressed',b.dataset.skin===r.dataset.skin));mark();
   bs.forEach(b=>b.addEventListener('click',()=>{r.dataset.skin=b.dataset.skin;try{localStorage.setItem('kp-skin',b.dataset.skin);}catch(e){}mark();}));})();
 </script>
+</body>
+</html>
